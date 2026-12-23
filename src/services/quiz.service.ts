@@ -183,8 +183,6 @@ export class QuizService {
         question_text: q.questionText,
         type: q.type,
         options: q.options,
-        correct_option_index:q.correctOptionIndex
-        // DO NOT return correct answers!
       })),
     }
   }

@@ -71,6 +71,19 @@ export const updateQuestionValidator = z
     if (data.type === 'poll' && data.correct_option_index !== null && data.correct_option_index !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'Un sondage n\'a pas de bonne réponse' })
     }
+    if (data.type === 'mcq') {
+      if (data.correct_option_index === null) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'La bonne réponse est requise' })
+      }
+      if (
+        data.options &&
+        data.correct_option_index !== null &&
+        data.correct_option_index !== undefined &&
+        data.correct_option_index >= data.options.length
+      ) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'Index de bonne réponse invalide' })
+      }
+    }
     if (data.type === 'true_false' && data.correct_option_index !== undefined && data.correct_option_index !== null && data.correct_option_index > 1) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'Index invalide pour Vrai/Faux' })
     }

@@ -120,14 +120,32 @@ export class QuestionService {
       throw new ApiError(403, "Vous n'avez pas le droit de modifier cette question", 'FORBIDDEN')
     }
 
+    const nextType = type ?? question.type
+    let nextOptions: string[] =
+      options ?? (Array.isArray(question.options) ? (question.options as string[]) : [])
+    let nextCorrectIndex: number | null =
+      correctOptionIndex !== undefined ? correctOptionIndex : question.correctOptionIndex
+
+    if (nextType === 'true_false') {
+      nextOptions = ['Vrai', 'Faux']
+      nextCorrectIndex = nextCorrectIndex === 1 ? 1 : 0
+    } else if (nextType === 'poll') {
+      nextCorrectIndex = null
+    } else if (nextCorrectIndex === null || nextCorrectIndex === undefined) {
+      throw new ApiError(400, 'La bonne réponse est requise pour un QCM', 'VALIDATION_ERROR')
+    }
+
+    if (nextType !== 'true_false' && nextCorrectIndex !== null && nextCorrectIndex >= nextOptions.length) {
+      throw new ApiError(400, 'Index de bonne réponse invalide', 'VALIDATION_ERROR')
+    }
+
     const updated = await prisma.question.update({
       where: { id: questionId },
       data: {
-        ...(questionText && { questionText }),
-        ...(type && { type }),
-        ...(options && { options }),
-        ...(correctOptionIndex !== undefined && { correctOptionIndex }),
-        ...(type === 'poll' && { correctOptionIndex: null }),
+        ...(questionText !== undefined && { questionText }),
+        ...(type !== undefined && { type }),
+        options: nextOptions,
+        correctOptionIndex: nextCorrectIndex,
       },
     })
 
