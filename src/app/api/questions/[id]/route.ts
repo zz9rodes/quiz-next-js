@@ -14,7 +14,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const body = await request.json()
     const validated = updateQuestionValidator.parse(body)
-    const question = await QuestionService.updateQuestion(id, payload!.userId, validated.question_text, validated.options, validated.correct_option_index)
+    const question = await QuestionService.updateQuestion(id, payload!.userId, validated.question_text, validated.type, validated.options, validated.correct_option_index)
     return okResponse(question, 'Question mise à jour')
   } catch (error) {
     return handleError(error)

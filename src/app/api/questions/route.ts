@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
       "validated.quiz_id",
       payload!.userId,
       validated.question_text,
+      validated.type,
       validated.options,
       validated.correct_option_index
     )

@@ -1,8 +1,19 @@
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/utils/errors'
+import { isUniqueConstraintError } from '@/lib/idempotency'
+
+function formatSentMessage(message: { id: number; createdAt: Date }) {
+  return {
+    message: 'Message envoyé avec succès',
+    data: {
+      id: message.id,
+      created_at: message.createdAt.toISOString(),
+    },
+  }
+}
 
 export class MessageService {
-  static async sendMessage(publicKey: string, content: string) {
+  static async sendMessage(publicKey: string, content: string, idempotencyKey?: string) {
     const user = await prisma.user.findUnique({
       where: { publicKey },
     })
@@ -11,19 +22,31 @@ export class MessageService {
       throw new ApiError(404, 'Utilisateur non trouvé', 'NOT_FOUND')
     }
 
-    const message = await prisma.anonymousMessage.create({
-      data: {
-        recipientId: user.id,
-        content,
-      },
-    })
+    if (idempotencyKey) {
+      const existing = await prisma.anonymousMessage.findUnique({ where: { idempotencyKey } })
+      if (existing) {
+        if (existing.recipientId !== user.id) {
+          throw new ApiError(409, 'Clé d\'idempotence déjà utilisée', 'IDEMPOTENCY_CONFLICT')
+        }
+        return formatSentMessage(existing)
+      }
+    }
 
-    return {
-      message: 'Message envoyé avec succès',
-      data: {
-        id: message.id,
-        created_at: message.createdAt.toISOString(),
-      },
+    try {
+      const message = await prisma.anonymousMessage.create({
+        data: {
+          recipientId: user.id,
+          content,
+          ...(idempotencyKey && { idempotencyKey }),
+        },
+      })
+      return formatSentMessage(message)
+    } catch (error) {
+      if (idempotencyKey && isUniqueConstraintError(error)) {
+        const existing = await prisma.anonymousMessage.findUnique({ where: { idempotencyKey } })
+        if (existing) return formatSentMessage(existing)
+      }
+      throw error
     }
   }
 

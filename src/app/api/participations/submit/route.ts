@@ -12,7 +12,8 @@ export async function POST(request: NextRequest) {
     const result = await ParticipationService.submitParticipation(
       'jhkh',
       validated.participant_name,
-      validated.answers
+      validated.answers,
+      validated.duration_seconds
     )
 
     return createdResponse(result, 'Participation enregistrée')

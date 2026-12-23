@@ -34,6 +34,8 @@ model Quiz {
   userId    String
   title     String
   isPublic  Boolean  @default(false)
+  timeLimitSeconds Int?
+  idempotencyKey String? @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -50,8 +52,10 @@ model Question {
   id                   String   @id @default(cuid())
   quizId               String
   questionText         String   @db.Text
-  options              Json   @db.Json // JSON array of 4 strings
-  correctOptionIndex   Int
+  options              Json   @db.Json // JSON array of 2-4 strings
+  type                 String   @default("mcq") // "mcq" | "true_false" | "poll"
+  correctOptionIndex   Int?     // null for poll questions (no correct answer)
+  idempotencyKey       String?  @unique
   orderIndex           Int      @default(0)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
@@ -70,6 +74,9 @@ model Participant {
   score             Int
   totalQuestions    Int
   answers           Json   @db.Json // JSON array of answers
+  durationSeconds   Int?     // temps de réponse total en secondes
+  timeExpired       Boolean  @default(false) // true si le temps limite du quiz a été dépassé
+  idempotencyKey    String? @unique
   completedAt       DateTime @default(now())
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -85,6 +92,7 @@ model AnonymousMessage {
   id           Int      @id @default(autoincrement())
   recipientId  String
   content      String   @db.Text
+  idempotencyKey String? @unique
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

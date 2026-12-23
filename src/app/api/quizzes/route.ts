@@ -3,6 +3,7 @@ import { verifyAuthToken } from '@/middleware/auth'
 import { okResponse, createdResponse } from '@/lib/response'
 import { handleError } from '@/utils/errors'
 import { createQuizValidator } from '@/lib/validators'
+import { getIdempotencyKey } from '@/lib/idempotency'
 import { QuizService } from '@/services/quiz.service'
 
 export async function GET(request: NextRequest) {
@@ -26,7 +27,13 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json()
     const validated = createQuizValidator.parse(body)
-    const quiz = await QuizService.createQuiz(payload!.userId, validated.title)
+    const idempotencyKey = getIdempotencyKey(request)
+    const quiz = await QuizService.createQuiz(
+      payload!.userId,
+      validated.title,
+      validated.time_limit_seconds,
+      idempotencyKey
+    )
     return createdResponse({quiz:quiz}, 'Quiz créé avec succès')
   } catch (error) {
     return handleError(error)

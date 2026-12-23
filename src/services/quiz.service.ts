@@ -1,5 +1,24 @@
 import { prisma } from '@/lib/prisma'
 import { ApiError } from '@/utils/errors'
+import { isUniqueConstraintError } from '@/lib/idempotency'
+
+type StoredAnswer = { question_id: string; selected_option_index: number }
+
+function formatCreatedQuiz(quiz: {
+  id: string
+  title: string
+  timeLimitSeconds: number | null
+  createdAt: Date
+}) {
+  return {
+    id: quiz.id,
+    title: quiz.title,
+    time_limit_seconds: quiz.timeLimitSeconds,
+    question_count: 0,
+    participant_count: 0,
+    created_at: quiz.createdAt.toISOString(),
+  }
+}
 
 export class QuizService {
   static async getAllQuizzesPaginated(page: number = 1, perPage: number = 8) {
@@ -16,6 +35,7 @@ export class QuizService {
         select: {
           id: true,
           title: true,
+          timeLimitSeconds: true,
           user: {
             select: { fullName: true,publicKey:true },
           },
@@ -31,6 +51,7 @@ export class QuizService {
       quizzes: quizzes.map((q) => ({
         id: q.id,
         title: q.title,
+        time_limit_seconds: q.timeLimitSeconds,
         author_name: q.user.fullName,
         author_public_key: q.user.publicKey,  
         question_count: q._count.questions,
@@ -44,20 +65,38 @@ export class QuizService {
     }
   }
 
-  static async createQuiz(userId: string, title: string) {
-    const quiz = await prisma.quiz.create({
-      data: {
-        userId,
-        title,
-      },
-    })
+  static async createQuiz(
+    userId: string,
+    title: string,
+    timeLimitSeconds?: number | null,
+    idempotencyKey?: string
+  ) {
+    if (idempotencyKey) {
+      const existing = await prisma.quiz.findUnique({ where: { idempotencyKey } })
+      if (existing) {
+        if (existing.userId !== userId) {
+          throw new ApiError(409, 'Clé d\'idempotence déjà utilisée', 'IDEMPOTENCY_CONFLICT')
+        }
+        return formatCreatedQuiz(existing)
+      }
+    }
 
-    return {
-      id: quiz.id,
-      title: quiz.title,
-      question_count: 0,
-      participant_count: 0,
-      created_at: quiz.createdAt.toISOString(),
+    try {
+      const quiz = await prisma.quiz.create({
+        data: {
+          userId,
+          title,
+          timeLimitSeconds: timeLimitSeconds ?? null,
+          ...(idempotencyKey && { idempotencyKey }),
+        },
+      })
+      return formatCreatedQuiz(quiz)
+    } catch (error) {
+      if (idempotencyKey && isUniqueConstraintError(error)) {
+        const existing = await prisma.quiz.findUnique({ where: { idempotencyKey } })
+        if (existing) return formatCreatedQuiz(existing)
+      }
+      throw error
     }
   }
 
@@ -74,6 +113,7 @@ export class QuizService {
     return quizzes.map((q) => ({
       id: q.id,
       title: q.title,
+      time_limit_seconds: q.timeLimitSeconds,
       question_count: q.questions.length,
       participant_count: q.participants.length,
       created_at: q.createdAt.toISOString(),
@@ -103,12 +143,14 @@ export class QuizService {
     return {
       id: quiz.id,
       title: quiz.title,
+      time_limit_seconds: quiz.timeLimitSeconds,
       question_count: quiz.questions.length,
       participant_count: quiz.participants.length,
       created_at: quiz.createdAt.toISOString(),
       questions: quiz.questions.map((q) => ({
         id: q.id,
         question_text: q.questionText,
+        type: q.type,
         options: q.options,
         correct_option_index: q.correctOptionIndex,
         order_index: q.orderIndex,
@@ -134,10 +176,12 @@ export class QuizService {
     return {
       id: quiz.id,
       title: quiz.title,
+      time_limit_seconds: quiz.timeLimitSeconds,
       creator_name: quiz.user.fullName,
       questions: quiz.questions.map((q) => ({
         id: q.id,
         question_text: q.questionText,
+        type: q.type,
         options: q.options,
         correct_option_index:q.correctOptionIndex
         // DO NOT return correct answers!
@@ -209,33 +253,41 @@ export class QuizService {
       throw new ApiError(403, "Vous n'avez pas le droit de voir les statistiques de ce quiz", 'FORBIDDEN')
     }
 
-    // Calculate statistics
+    // Calculate statistics (only graded questions count; polls are excluded)
     const participantCount = quiz.participants.length
+    const gradableQuestions = quiz.questions.filter(
+      (q) => q.type !== 'poll' && q.correctOptionIndex !== null
+    )
     const totalScore = quiz.participants.reduce((sum, p) => sum + p.score, 0)
     const averageScore = participantCount > 0 ? totalScore / participantCount : 0
-    const averagePercentage = participantCount > 0 ? (totalScore / (participantCount * quiz.questions.length)) * 100 : 0
+    const averagePercentage =
+      participantCount > 0 && gradableQuestions.length > 0
+        ? (totalScore / (participantCount * gradableQuestions.length)) * 100
+        : 0
 
-    // Find most missed question
+    // Find most missed question (graded questions only)
     let mostMissedQuestion = null
-    if (quiz.questions.length > 0) {
+    if (gradableQuestions.length > 0) {
       const missedCounts = new Map<string, number>()
-
-      console.log("Calculating most missed question...")
-
-      console.log(quiz.participants)
+      const questionsMap = new Map(quiz.questions.map((q) => [q.id, q]))
 
       quiz.participants.forEach((p) => {
-        const answers = p.answers as any[]
-        answers.forEach((answer: any, index: number) => {
-          const question = quiz.questions[index]
-          if (question && answer.selected_option_index !== question.correctOptionIndex) {
+        const answers = Array.isArray(p.answers) ? (p.answers as unknown as StoredAnswer[]) : []
+        answers.forEach((answer) => {
+          const question = questionsMap.get(answer.question_id)
+          if (
+            question &&
+            question.type !== 'poll' &&
+            question.correctOptionIndex !== null &&
+            answer.selected_option_index !== question.correctOptionIndex
+          ) {
             missedCounts.set(question.id, (missedCounts.get(question.id) || 0) + 1)
           }
         })
       })
 
       let maxMissed = 0
-      let mostMissedId :any = null
+      let mostMissedId: string | null = null
       missedCounts.forEach((count, qId) => {
         if (count > maxMissed) {
           maxMissed = count
@@ -255,27 +307,66 @@ export class QuizService {
       }
     }
 
+    // Aggregate vote counts for poll questions
+    const pollResults = quiz.questions
+      .filter((q) => q.type === 'poll' || q.correctOptionIndex === null)
+      .map((q) => {
+        const options = q.options as string[]
+        const votes = new Array(options.length).fill(0)
+        let totalVotes = 0
+        quiz.participants.forEach((p) => {
+          const answers = Array.isArray(p.answers) ? (p.answers as unknown as StoredAnswer[]) : []
+          answers.forEach((answer) => {
+            if (
+              answer.question_id === q.id &&
+              typeof answer.selected_option_index === 'number' &&
+              answer.selected_option_index >= 0 &&
+              answer.selected_option_index < options.length
+            ) {
+              votes[answer.selected_option_index]++
+              totalVotes++
+            }
+          })
+        })
+        return {
+          question_id: q.id,
+          question_text: q.questionText,
+          options,
+          votes,
+          total_votes: totalVotes,
+        }
+      })
+
     return {
       quiz: {
         id: quiz.id,
         title: quiz.title,
       },
       participantCount,
+      questionCount: quiz.questions.length,
+      gradableCount: gradableQuestions.length,
       averageScore: Number(averageScore.toFixed(2)),
       averagePercentage: Number(averagePercentage.toFixed(2)),
       mostMissedQuestion,
+      pollResults,
       participants: quiz.participants.map((p) => ({
         id: p.id,
         participant_name: p.participantName,
         score: p.score,
         total_questions: p.totalQuestions,
-        percentage: Number(((p.score / p.totalQuestions) * 100).toFixed(2)),
+        duration_seconds: p.durationSeconds,
+        time_expired: p.timeExpired,
+        percentage:
+          p.totalQuestions > 0
+            ? Number(((p.score / p.totalQuestions) * 100).toFixed(2))
+            : 0,
         completed_at: p.completedAt.toISOString(),
       })),
     }
   }
 
   static async getPublicQuizStats(quizId: string) {
+    console.log("\n\nQuizId ",quizId);
     const quiz = await prisma.quiz.findUnique({
       where: { id: quizId, isPublic: true },
       include: {
@@ -294,11 +385,17 @@ export class QuizService {
     const participantCount = await prisma.participant.count({ where: { quizId } })
     const allParticipants = await prisma.participant.findMany({
       where: { quizId },
-      select: { score: true },
+      select: { score: true, totalQuestions: true },
     })
+    const gradableQuestions = quiz.questions.filter(
+      (q) => q.type !== 'poll' && q.correctOptionIndex !== null
+    )
     const totalScore = allParticipants.reduce((sum, p) => sum + p.score, 0)
     const averageScore = participantCount > 0 ? totalScore / participantCount : 0
-    const averagePercentage = participantCount > 0 ? (totalScore / (participantCount * quiz.questions.length)) * 100 : 0
+    const averagePercentage =
+      participantCount > 0 && gradableQuestions.length > 0
+        ? (totalScore / (participantCount * gradableQuestions.length)) * 100
+        : 0
 
     return {
       quiz: {
@@ -307,13 +404,19 @@ export class QuizService {
       },
       participantCount,
       questionCount: quiz.questions.length,
+      gradableCount: gradableQuestions.length,
       averageScore: Number(averageScore.toFixed(2)),
       averagePercentage: Number(averagePercentage.toFixed(2)),
       top5: quiz.participants.map((p) => ({
         participant_name: p.participantName,
         score: p.score,
         total_questions: p.totalQuestions,
-        percentage: Number(((p.score / p.totalQuestions) * 100).toFixed(2)),
+        duration_seconds: p.durationSeconds,
+        time_expired: p.timeExpired,
+        percentage:
+          p.totalQuestions > 0
+            ? Number(((p.score / p.totalQuestions) * 100).toFixed(2))
+            : 0,
         completed_at: p.completedAt.toISOString(),
       })),
     }
@@ -343,6 +446,8 @@ export class QuizService {
         participant_name: p.participantName,
         score: p.score,
         total_questions: p.totalQuestions,
+        duration_seconds: p.durationSeconds,
+        time_expired: p.timeExpired,
         percentage: Number(((p.score / p.totalQuestions) * 100).toFixed(2)),
         completed_at: p.completedAt.toISOString(),
       })),

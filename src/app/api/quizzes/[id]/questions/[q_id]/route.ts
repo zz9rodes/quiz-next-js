@@ -14,21 +14,21 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const body = await request.json()
     const validated = updateQuestionValidator.parse(body)
-    const question = await QuestionService.updateQuestion(q_id, payload!.userId, validated.question_text, validated.options, validated.correct_option_index)
+    const question = await QuestionService.updateQuestion(q_id, payload!.userId, validated.question_text, validated.type, validated.options, validated.correct_option_index)
     return okResponse({question:question}, 'Question mise à jour')
   } catch (error) {
     return handleError(error)
   }
 }
 
-export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: NextRequest, { params }: { params: Promise<{ q_id: string }> }) {
   try {
     const authResult = verifyAuthToken(request)
     if (authResult.error) return authResult.error
     const { payload } = authResult
-    const { id } = await params
+    const { q_id } = await params
 
-    const result = await QuestionService.deleteQuestion(id, payload!.userId)
+    const result = await QuestionService.deleteQuestion(q_id, payload!.userId)
     return okResponse(result, 'Question supprimée')
   } catch (error) {
     return handleError(error)

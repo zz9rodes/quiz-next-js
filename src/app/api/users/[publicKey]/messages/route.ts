@@ -5,6 +5,7 @@ import { handleError } from '@/utils/errors'
 import { MessageService } from '@/services/message.service'
 import { createdResponse } from '@/lib/response'
 import { createMessageValidator } from '@/lib/validators'
+import { getIdempotencyKey } from '@/lib/idempotency'
 
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ publicKey: string }> }) {
@@ -27,8 +28,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const validated = createMessageValidator.parse(body)
 
     const {publicKey}= await params
+    const idempotencyKey = getIdempotencyKey(request)
 
-    const result = await MessageService.sendMessage(publicKey, validated.content)
+    const result = await MessageService.sendMessage(publicKey, validated.content, idempotencyKey)
     return createdResponse({ id: result.data?.id, created_at: result.data?.created_at }, result.message)
   } catch (error) {
     return handleError(error)

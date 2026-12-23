@@ -90,6 +90,7 @@ export class AdminService {
       quizzes: quizzes.map((q) => ({
         id: q.id,
         title: q.title,
+        time_limit_seconds: q.timeLimitSeconds,
         creator: {
           id: q.user.id,
           display_name: q.user.fullName,
@@ -119,6 +120,7 @@ export class AdminService {
       quiz: {
         id: quiz.id,
         title: quiz.title,
+        time_limit_seconds: quiz.timeLimitSeconds,
         creator: {
           id: quiz.user.id,
           display_name: quiz.user.fullName,
@@ -127,6 +129,7 @@ export class AdminService {
         questions: quiz.questions.map((q) => ({
           id: q.id,
           question_text: q.questionText,
+          type: q.type,
           options: q.options as string[] ,//JSON.parse(q.options),
           correct_option_index: q.correctOptionIndex,
           order_index: q.orderIndex,
@@ -152,7 +155,12 @@ export class AdminService {
         },
         score: p.score,
         total_questions: p.totalQuestions,
-        percentage: Number(((p.score / p.totalQuestions) * 100).toFixed(2)),
+        duration_seconds: p.durationSeconds,
+        time_expired: p.timeExpired,
+        percentage:
+          p.totalQuestions > 0
+            ? Number(((p.score / p.totalQuestions) * 100).toFixed(2))
+            : 0,
         completed_at: p.completedAt.toISOString(),
       })),
     }
