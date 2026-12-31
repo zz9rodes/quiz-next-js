@@ -95,6 +95,77 @@ export const updateQuestionValidator = z
     }
   })
 
+export const importQuestionValidator = z
+  .object({
+    question_text: z
+      .string()
+      .trim()
+      .min(5, 'La question doit faire au moins 5 caractères')
+      .max(500, 'La question est trop longue (500 caractères max)'),
+    type: questionTypeSchema,
+    options: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1, 'Une option ne peut pas être vide')
+          .max(200, 'Une option est trop longue (200 caractères max)')
+      )
+      .min(2, 'Il faut au moins 2 options')
+      .max(4, 'Il faut au plus 4 options'),
+    correct_option_index: z.number().int().min(0).max(3).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const normalized = data.options.map((o) => o.trim().toLowerCase())
+    if (new Set(normalized).size !== normalized.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Les options doivent être différentes' })
+    }
+
+    if (data.type === 'mcq') {
+      if (data.options.length !== 4) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Un QCM doit avoir exactement 4 options' })
+      }
+      if (data.correct_option_index === null || data.correct_option_index === undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'La bonne réponse est requise pour un QCM' })
+      }
+    } else if (data.type === 'true_false') {
+      const isTrueFalse =
+        data.options.length === 2 &&
+        normalized[0] === 'vrai' &&
+        normalized[1] === 'faux'
+      if (!isTrueFalse) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Les options Vrai/Faux doivent être ["Vrai", "Faux"]' })
+      }
+      if (
+        data.correct_option_index === null ||
+        data.correct_option_index === undefined ||
+        data.correct_option_index > 1
+      ) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: 'La bonne réponse doit être Vrai (0) ou Faux (1)' })
+      }
+    } else if (data.correct_option_index !== null && data.correct_option_index !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['correct_option_index'], message: "Un sondage n'a pas de bonne réponse (null)" })
+    }
+  })
+
+export const importQuizValidator = z
+  .object({
+    format: z.literal('quiwiz-quiz-v1', {
+      errorMap: () => ({ message: 'Le format doit être exactement "quiwiz-quiz-v1"' }),
+    }),
+    title: z
+      .string()
+      .trim()
+      .min(3, 'Le titre doit faire au moins 3 caractères')
+      .max(255, 'Le titre est trop long (255 caractères max)'),
+    time_limit_seconds: z.number().int().min(10).max(3600).nullable().optional(),
+    questions: z
+      .array(importQuestionValidator)
+      .min(1, 'Le quiz doit contenir au moins 1 question')
+      .max(50, 'Maximum 50 questions par import'),
+  })
+  .strict()
+
 // Participation Validators
 export const participateValidator = z.object({
   participant_name: z.string().min(2, 'Le nom doit faire au moins 2 caractères').max(100),
@@ -119,5 +190,6 @@ export type CreateQuizInput = z.infer<typeof createQuizValidator>
 export type UpdateQuizInput = z.infer<typeof updateQuizValidator>
 export type CreateQuestionInput = z.infer<typeof createQuestionValidator>
 export type UpdateQuestionInput = z.infer<typeof updateQuestionValidator>
+export type ImportQuizInput = z.infer<typeof importQuizValidator>
 export type ParticipateInput = z.infer<typeof participateValidator>
 export type CreateMessageInput = z.infer<typeof createMessageValidator>

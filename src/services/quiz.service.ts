@@ -100,6 +100,49 @@ export class QuizService {
     }
   }
 
+  static async importQuiz(
+    userId: string,
+    title: string,
+    timeLimitSeconds: number | null | undefined,
+    questions: {
+      question_text: string
+      type: 'mcq' | 'true_false' | 'poll'
+      options: string[]
+      correct_option_index?: number | null
+    }[]
+  ) {
+    const quiz = await prisma.$transaction(async (tx) => {
+      const created = await tx.quiz.create({
+        data: {
+          userId,
+          title,
+          timeLimitSeconds: timeLimitSeconds ?? null,
+        },
+      })
+
+      await tx.question.createMany({
+        data: questions.map((q, index) => ({
+          quizId: created.id,
+          questionText: q.question_text.trim(),
+          type: q.type,
+          options: q.type === 'true_false' ? ['Vrai', 'Faux'] : q.options.map((o) => o.trim()),
+          correctOptionIndex: q.type === 'poll' ? null : (q.correct_option_index ?? null),
+          orderIndex: index,
+        })),
+      })
+
+      return created
+    })
+
+    return {
+      id: quiz.id,
+      title: quiz.title,
+      time_limit_seconds: quiz.timeLimitSeconds,
+      question_count: questions.length,
+      created_at: quiz.createdAt.toISOString(),
+    }
+  }
+
   static async getUserQuizzes(userId: string) {
     const quizzes = await prisma.quiz.findMany({
       where: { userId },
